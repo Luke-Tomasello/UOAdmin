@@ -3,8 +3,13 @@
 A staff console for Ultima Online shards, for RunUO-family servers (RunUO 2.x and the servers built
 on it) and for setups that run several worlds behind one login server. It logs a staff character into
 every shard, one at a time, sends staff commands exactly as you type them in game
-(`[maintenance shutdown`), and shows each shard's System Messages tagged with the shard's name — one
-window for everything your shards are saying.
+(e.g. `[maintenance shutdown`), and shows each shard's System Messages tagged with the shard's name —
+one window for everything your shards are saying.
+
+**About the command examples:** UOAdmin defines no game commands of its own — it sends whatever your
+server understands. The `[…` commands shown in this README and the manual (`[stats`,
+`[self set serveralerts true`, …) are examples from a RunUO-style server (Angel Island); yours may
+differ. The leading `[` is just the default command prefix, configurable with `commandPrefix`.
 
 UOAdmin is a console program: no map, no paperdoll, no target cursor. It needs no Ultima Online client
 (if one is installed, it borrows its `Cliloc.enu` to show the messages servers send as numbers). The
@@ -37,8 +42,8 @@ Colors: **green** = in game (each shard as it enters, "In game on 7 of 7", `stat
 trouble (a shard disconnected, a login that failed, a command not sent, the login server down);
 **yellow** = the focused shards' messages. A `logout` you asked for stays plain.
 
-Server alerts: with `[self set serveralerts true` in `onLogin` (the local profile has it), a shard
-sends its exceptions to UOAdmin as one-line summaries (`Exception: NullReferenceException: ... at
+Server alerts (an Angel Island feature): with `[self set serveralerts true` in `onLogin` (an example —
+Angel Island's), a shard sends its exceptions to UOAdmin as one-line summaries (`Exception: NullReferenceException: ... at
 ...`), shown in **red** and never muted. Repeats are merged on the server: one line, then "(repeated
 N more times in the last minute)".
 

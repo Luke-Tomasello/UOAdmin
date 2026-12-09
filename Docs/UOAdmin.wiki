@@ -101,7 +101,7 @@ Messages from the shards print above the prompt while you type, and what you've 
 |}
 
 == Staff Commands and Targets ==
-A staff command goes to the server as your character's speech, exactly as typed, and the server answers as it would in game. Its replies come back tagged with each shard's name:
+A staff command goes to the server as your character's speech, exactly as typed, and the server answers as it would in game. (UOAdmin defines no commands of its own; the '''[...''' commands in this manual are examples from a RunUO-style server &mdash; Angel Island &mdash; so yours may differ. The leading '''[''' is only the default command prefix, set by '''commandPrefix'''.) Its replies come back tagged with each shard's name:
 
  L:All> [stats
  Sent to 3 shards.

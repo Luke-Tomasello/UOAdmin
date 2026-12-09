@@ -40,8 +40,9 @@
       // Optional direct connect (used automatically when the login server is down, or with "login direct"):
       // each shard's server-list name -> its game port, in login order.
       "direct": { "Britannia": 2594, "Felucca Test": 2595 },
-      // Optional: staff commands said on each shard as soon as the character is in the world.
-      // "[self set hidden true" logs you in hidden, quietly.
+      // Optional: staff commands said on each shard as soon as the character is in the world. These are
+      // examples (RunUO / Angel Island style) -- use whatever your server understands. "[self set hidden true"
+      // logs you in hidden, quietly.
       "onLogin": [ "[self set hidden true" ],
       // Who logs in where: per shard, a list of account + character tried in order (the second is the
       // fallback, used when the first can't get in). "default" covers every shard not named. A shard's
