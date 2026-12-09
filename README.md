@@ -10,6 +10,12 @@ UOAdmin is a console program: no map, no paperdoll, no target cursor. It needs n
 (if one is installed, it borrows its `Cliloc.enu` to show the messages servers send as numbers). The
 full manual is `Docs/UOAdmin.wiki`.
 
+## Download
+
+A ready-to-run Windows build is on the [Releases page](https://github.com/Luke-Tomasello/UOAdmin/releases/latest):
+`UOAdmin-win-x64.zip` is self-contained (no .NET install needed). Unzip it, copy `uoadmin.sample.json` to
+`uoadmin.json`, fill it in, and run `UOAdmin.exe`. Or build from source (below).
+
 ## Running
 
 ```
