@@ -1,0 +1,21 @@
+# Build output
+bin/
+obj/
+runtimes/
+*.dll
+*.exe
+*.pdb
+*.deps.json
+*.runtimeconfig.json
+
+# Visual Studio / editors
+.vs/
+*.user
+*.suo
+desktop.ini
+
+# UOAdmin runtime state (never commit)
+uoadmin.json
+credentials.dat
+mute.json
+Logs/

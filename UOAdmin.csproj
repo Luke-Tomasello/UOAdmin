@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <!-- windows: the password cache uses DPAPI -->
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>UOAdmin</RootNamespace>
+    <AssemblyName>UOAdmin</AssemblyName>
+  </PropertyGroup>
+
+  <!-- UOAdmin's version, Major.Minor.Revision: Major.Minor here; the revision is the SVN revision of the last change to
+       this folder (Directory.Build.targets, beside this file, explains the scheme).
+
+       Version history:
+         1.0  11/10/26 to 11/13/26   the console: login to every shard (or direct), [commands, select, mute, bell,
+              the Claude bridge, logging out across sleep. It had no version number, only the build date in the banner.
+         1.1  11/16/26               the first numbered version: the version itself (banner, version command) -->
+  <PropertyGroup>
+    <AppVersion>1.1</AppVersion>
+  </PropertyGroup>
+
+  <!-- like the shards: UOAdmin.exe is built into the project folder, next to uoadmin.json -->
+  <PropertyGroup>
+    <OutputPath>.\</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <AppendRuntimeIdentifierToOutputPath>false</AppendRuntimeIdentifierToOutputPath>
+  </PropertyGroup>
+
+  <!-- the date this exe was built, for the startup banner (Interpreter.BuildDate) -->
+  <ItemGroup>
+    <AssemblyMetadata Include="BuildDate" Value="$([System.DateTime]::Now.ToString('M/d/yyyy'))" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="8.0.0" />
+  </ItemGroup>
+
+  <!-- the in-process MCP server (Mcp\McpHost.cs): the official C# SDK on a loopback-bound Kestrel. Off unless
+       uoadmin.json turns it on; see UOAdmin.Interface.DesignNotes.md. -->
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    <PackageReference Include="ModelContextProtocol.AspNetCore" Version="2.4.0" />
+  </ItemGroup>
+
+</Project>

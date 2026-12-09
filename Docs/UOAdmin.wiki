@@ -1,0 +1,323 @@
+<!--
+  UOAdmin usage page (the user-facing manual; the source of truth is the code). Keep it in step with the
+  console: when a command or setting changes, change it here in the same edit.
+  Server alerts: any System Message that starts "Exception:" (Angel Island's Herald sends them; any server can).
+-->
+__TOC__
+
+== Overview ==
+'''UOAdmin''' is a staff console for Ultima Online shards. It logs your staff character in to every shard you run, one at a time, and then everything you type at its prompt goes to all of them at once:
+
+ R:All> [broadcast The shards restart in 10 minutes.
+ Sent to 6 shards.
+
+Each shard's replies and System Messages come back tagged with the shard's name, so one window shows what all of your shards are saying. You can focus on one shard, or a few, whenever you need to.
+
+UOAdmin is a console program. It has no map, no paperdoll and no target cursor: it is for the commands you type, not for playing. It is made for RunUO-family servers (RunUO 2.x and the servers built on it), and for shards that run several worlds behind one login server.
+
+== Requirements ==
+* Windows 10 or later.
+* A staff account on each shard, with the access level your commands need.
+* A server that accepts the client version UOAdmin reports (6.0.1.10 unless you change it; see [[#Configuration|Configuration]]).
+
+UOAdmin needs no Ultima Online client. If one is installed, UOAdmin borrows its '''Cliloc.enu''' to show the messages servers send as numbers.
+
+== Getting Started ==
+# Unzip UOAdmin wherever you like. The folder holds '''UOAdmin.exe''' and '''uoadmin.json'''.
+# Open '''uoadmin.json''' in a text editor and fill in your shards: the host, the ports, and the account and character to log in with (see [[#Configuration|Configuration]]). Passwords never go in this file.
+# Run '''UOAdmin.exe'''. It opens with a banner and a prompt:
+ *******************************************************************************
+ * UOAdmin 1.1.16 (built 11/16/2026)
+ * A staff console for Ultima Online shards: one prompt, every shard
+ * ...
+ *******************************************************************************
+ L:All>
+# Type '''login'''. UOAdmin asks for each account's password the first time, then enters every shard in the login server's list, one at a time:
+ L:All> login
+ Login server 127.0.0.1:2593 as admin...
+ Logging in to 3 shards, one at a time.
+ Britannia: in game as Admin.
+ ...
+ In game on 3 of 3 shards.
+# Type a staff command, exactly as you would in game: '''[where''', '''[stats''', '''[broadcast Hello!'''.
+# '''quit''' logs out of every shard and closes UOAdmin.
+
+== The Prompt ==
+The prompt says which profile you're using and which shards you're talking to:
+* '''L:All>''': the '''local''' profile (your own machine), every shard.
+* '''R:Britannia>''': the '''remote''' profile (your live servers), Britannia alone.
+* '''R:Multi>''': several shards (see [[#Selecting Shards|Selecting Shards]]).
+* '''L:All*>''': the '''*''' means an agent may send commands through the bridge (see [[#The Agent Bridge|The Agent Bridge]]).
+
+Anything you type that isn't a UOAdmin command or a staff command ('''[...''') is refused, so a typo never ends up as speech in your world.
+
+Editing the line works as in any console: Left and Right move the cursor (Ctrl jumps a word), Home and End go to the ends, Backspace and Delete remove a character, and typing inserts. Up and Down bring back earlier lines to run again or change. Esc clears the line.
+
+Messages from the shards print above the prompt while you type, and what you've typed is drawn again below them, so you never lose your place.
+
+== Commands ==
+{| class="wikitable"
+! Command !! What it does
+|-
+| '''[''command''''' || A staff command, typed exactly as in game. Your character says it on every shard in focus (at most 128 characters, the server's limit).
+|-
+| '''login''' || Log in to every shard in focus, one at a time. A shard you're already in is skipped.
+|-
+| '''login''' ''shard'' || Log in to that shard alone.
+|-
+| '''login''' [''shard''] '''as''' ''account'' [''character''] || Log in as that account instead of the one in uoadmin.json, on the shard named or every shard in focus. With no character, the account's first. Put a name with spaces in quotes: '''login TC as "adam ant" "Adam Ant"'''. Still one character per shard: a shard where you're in as someone else is logged out first. '''logout''', then '''login''', goes back to uoadmin.json, and so does logging back in after sleep. '''status''' marks these shards ''login as''.
+|-
+| '''login direct''' [''shard''] || The same, straight to the game servers, without the login server (see [[#Direct Connect|Direct Connect]]).
+|-
+| '''logout''' || Log out of every shard in focus.
+|-
+| '''logout''' ''shard'' || Log out of that shard alone, whatever the focus. Name it as for '''login''': an alias, its name, or the start of it.
+|-
+| '''select''' ''shard...'' || Focus on one or more shards. '''select all''' goes back to every shard.
+|-
+| '''profile''' ''name'' || Switch profile ('''local''' and '''remote''' alone work too). Log out first.
+|-
+| '''status''' || The profile, each shard's state, the logins, the cached passwords, and where messages come from.
+|-
+| '''mute''' "''text''" || Hide shard messages that match (see [[#Muting|Muting]]).
+|-
+| '''mute''' / '''mute remove''' ''n'' || List the muted patterns / unmute one.
+|-
+| '''bell on''' / '''bell off''' || The sounds for a disconnect and a server alert.
+|-
+| '''forget''' [''account''] || Delete cached passwords: every account of this profile, or one.
+|-
+| '''agent off''' / '''read''' / '''write''' || What an agent may do through the bridge, if it's turned on ('''claude''' is the same command).
+|-
+| '''@agent''' ''text'' || A note for the agent reading the transcript; nothing goes to a shard ('''@claude''' and '''@cody''' name one).
+|-
+| '''cls''' || Clear the screen.
+|-
+| '''version''' || Which UOAdmin this is, Major.Minor.Revision (also in the banner).
+|-
+| '''help''' (or '''?''') || The command list.
+|-
+| '''quit''' (or '''exit''') || Log out of every shard and close UOAdmin.
+|}
+
+== Staff Commands and Targets ==
+A staff command goes to the server as your character's speech, exactly as typed, and the server answers as it would in game. Its replies come back tagged with each shard's name:
+
+ L:All> [stats
+ Sent to 3 shards.
+ [Britannia] There are currently 12 users online, with 410233 items and 25120 mobiles in the world.
+ [Felucca Test] There is currently 1 user online, with 380110 items and 24877 mobiles in the world.
+ ...
+
+There is no screen to click on, so a command that asks for a target can't be finished. UOAdmin cancels the target cursor at once (as pressing Esc would in game), and the shard says so:
+
+ [Britannia] UOAdmin: target cursors aren't supported
+
+Most commands don't need a target if you name one with a command implementor:
+* '''[self set hidden true''' instead of '''[set hidden true''' and a click on yourself.
+* '''[online kick where name == "Bob"''' instead of '''[kick''' and a click on Bob.
+* '''[global''', '''[online''' and '''[region''' reach whole groups.
+
+== Selecting Shards ==
+'''select''' points the console at one shard or a few. '''[commands''', '''login''' and '''logout''' then act on those alone:
+
+ L:All> select britannia
+ L:Britannia> [where
+ L:Britannia> select all
+ L:All>
+
+A shard can be named by:
+* its name in the server list ('''select Britannia''');
+* the start of its name, when only one shard starts that way ('''select brit''');
+* an alias you define in uoadmin.json ('''select BR''').
+
+Name several with spaces or commas: '''select BR FT''', '''select Britannia, Felucca Test'''. The prompt then says '''Multi'''.
+
+Messages from every shard still show while you're focused, so a countdown on another shard isn't missed. The focused shards' messages are yellow, and a single focused shard's lose their tag.
+
+== Colors ==
+* '''Green''': in game (each shard as you enter it, "In game on 3 of 3 shards").
+* '''Red''': trouble: a shard disconnected, a login failed, a command wasn't sent, the login server can't be reached, a server alert.
+* '''Yellow''': messages from the shards you've selected.
+* '''Magenta''': lines an agent sent through the bridge.
+
+A logout you asked for stays plain.
+
+== Muting ==
+A shard that's sitting idle still talks: world saves, for example. '''mute''' hides the messages you don't want to see, so UOAdmin can sit watching every shard and show only what matters:
+
+ L:All> mute "The world is saving*"
+ Muted "The world is saving*".
+
+A pattern matches the whole message, ignoring case; '''*''' matches anything. Muted patterns are kept between runs. Only shard messages can be muted, never UOAdmin's own red lines or a server alert. '''status''' counts what was hidden.
+
+== Server Alerts ==
+Any System Message that starts with '''Exception:''' is a server alert. UOAdmin shows it in red, plays the high double tone, and never mutes it:
+
+ [Britannia] Exception: NullReferenceException: Object reference not set to an instance of an object at Spawner.OnTick (Spawner.cs:812)
+
+Alerts need your server's help: UOAdmin only shows them. A shard that catches an exception can send a one-line System Message starting "Exception:" to its online staff, and UOAdmin, sitting in the corner, tells you at once. (Angel Island's shards do this for staff who set '''[self set serveralerts true''', which is why that line is in Angel Island's onLogin.) A server that sends none simply never alerts.
+
+== The Bell ==
+UOAdmin makes a sound for what you'd want to hear from across the room:
+* a low tone when a shard disconnects;
+* a high double tone for a server alert.
+
+One sound per burst: a restart that drops every shard at once is one tone, not one per shard. '''bell off''' silences them; '''bell''' alone says which it is.
+
+== Sleep ==
+UOAdmin never keeps your computer awake. When the computer goes to sleep, UOAdmin logs out of every shard it's in:
+
+ The machine is going to sleep: logged out of 3 shards; UOAdmin logs back in when it wakes.
+
+When the computer wakes, UOAdmin waits for the network to come back (up to 2 minutes), then logs back in to the same shards, the same way as before, with the onLogin commands:
+
+ The machine woke: waiting for shards.example.com to answer...
+ Logging back in after sleep: Britannia, Felucca Test, Administrative.
+ ...
+ In game on 3 of 3 shards.
+
+If the network isn't back in 2 minutes, UOAdmin says so; type '''login''' when it is.
+
+== Direct Connect ==
+If the login server is down, '''login''' says so and goes straight to the game servers, on the ports in the profile's '''direct''' list. '''login direct''' does that on purpose. Everything else works the same, except that the login server itself isn't among the shards.
+
+Shards you're already in stay connected when the login server goes down: only new logins need it.
+
+== Passwords ==
+Passwords never go in uoadmin.json. UOAdmin asks for each account's password the first time and keeps it in '''%LOCALAPPDATA%\UOAdmin\credentials.dat''', encrypted for your Windows login: no other Windows user, and no other computer, can read it.
+
+* A password the login server rejects is forgotten at once, and UOAdmin asks again next time.
+* A game server that refuses a login just disconnects, which looks the same as a shard that's starting or stopping. So the password is kept, but that account isn't tried again during that login, so a wrong password can't trip the server's failed-login lockout.
+* '''forget''' deletes cached passwords by hand.
+
+== Transcript ==
+Everything UOAdmin shows, and every line you type, is also written to '''Logs\transcript-''date''.log''' beside UOAdmin.exe, one timestamped line each. Passwords never reach it.
+
+== Configuration ==
+UOAdmin reads '''uoadmin.json''' beside UOAdmin.exe (or the file named on its command line: '''UOAdmin.exe D:\Shards\uoadmin.json'''). Lines starting with '''//''' are comments. UOAdmin ships with a template; until you replace its '''<...>''' placeholders it reminds you at every start.
+
+<pre>
+{
+  // optional: short names for select
+  "aliases": {
+    "BR": "Britannia",
+    "FT": "Felucca Test",
+    "LS": "Administrative"
+  },
+
+  // optional: the client version UOAdmin reports to the server
+  "client": "6.0.1.10",
+
+  // optional: where to find Cliloc.enu (else beside UOAdmin, then the usual UO install folders)
+  "cliloc": "C:\\Program Files (x86)\\Electronic Arts\\Ultima Online Classic\\Cliloc.enu",
+
+  // optional: the prefix that marks a server command ("[" by default, the RunUO/ServUO prefix)
+  "commandPrefix": "[",
+
+  // optional: the in-process MCP server for AI agents, localhost only (off unless enabled)
+  "mcp": { "enabled": false, "port": 8760 },
+
+  "profiles": {
+    "local": {
+      "host": "127.0.0.1",
+      "loginPort": 2593,
+      "direct": { "Britannia": 2594, "Felucca Test": 2595 },
+      "onLogin": [ "[self set hidden true" ],
+      "logins": {
+        "default": [
+          { "account": "admin", "character": "Admin" },
+          { "account": "admin2", "character": "Backup" }
+        ],
+        "Felucca Test": [
+          { "account": "tester", "character": "Test Admin" }
+        ]
+      }
+    },
+    "remote": {
+      "host": "shards.example.com",
+      "loginPort": 2593,
+      "direct": { "Britannia": 2594, "Felucca Test": 2595 },
+      "onLogin": [ "[self set hidden true" ],
+      "logins": {
+        "default": [ { "account": "admin", "character": "Admin" } ]
+      }
+    }
+  }
+}
+</pre>
+
+{| class="wikitable"
+! Setting !! What it is
+|-
+| '''aliases''' || Short names for '''select''': alias to the shard's name in the server list. Shared by every profile.
+|-
+| '''client''' || The client version UOAdmin reports. Change it if your server requires another. Default 6.0.1.10.
+|-
+| '''cliloc''' || The path to Cliloc.enu, for messages the server sends as numbers. Without one, they show as ''(cliloc 500000)''.
+|-
+| '''commandPrefix''' || The mark that makes a line a server command (sent to the shards) instead of a local console command. Default ''['', the RunUO/ServUO command prefix; set it if your server's differs.
+|-
+| '''mcp''' || Optional in-process MCP server for AI agents (e.g. Claude), bound to localhost only. '''enabled''' (default off) turns it on; '''port''' is its loopback port (default 8760). See [[#The MCP Server|The MCP Server]]. (The agent bridge needs no setting: it is always there, controlled by '''agent'''.)
+|-
+| '''profiles''' || One per set of shards: usually '''local''' (your own machine) and '''remote''' (your live servers). Name them as you like, any number. UOAdmin starts on the one named '''local''' if there is one, else the first in the file. Each profile's name is also a command that switches to it ('''local''', '''remote''', or whatever you call it), and '''profile''' ''name'' switches to any.
+|-
+| ''profile'' '''letter''' || Optional: the single letter shown for this profile in the prompt ('''L''', '''R''', ...). Without it, the profile name's first letter.
+|-
+| ''profile'' '''host''' || The address of the login server, and of the game servers for direct connect.
+|-
+| ''profile'' '''loginPort''' || The login server's port. Default 2593.
+|-
+| ''profile'' '''direct''' || Optional, for direct connect: each shard's server list name and its game port, in the order to log in.
+|-
+| ''profile'' '''onLogin''' || Optional: staff commands said on each shard as soon as your character is in the world. '''[self set hidden true''' logs you in hidden, quietly ('''[self hide''' puffs smoke every time, even when you're already hidden).
+|-
+| ''profile'' '''logins''' || Who logs in where: per shard, a list of '''account''' and '''character''', tried in order (the second is a fallback, used when the first can't get in). '''default''' covers every shard not named. A shard's name is its name in the login server's list. The login server itself is reached with the first account in '''default'''.
+|}
+
+A character that isn't on its account fails that shard at once, and UOAdmin lists the characters the account has there. It doesn't try the fallback for a mistake in the file.
+
+== The Agent Bridge ==
+The bridge lets an AI agent running on the same computer (Claude Code, Codex) read what UOAdmin shows and, if you allow it, type lines at its prompt. It is a Windows named pipe that only your Windows login can open; nothing listens on the network. It needs no setting in uoadmin.json: it is always there and controlled by '''agent''' (below) &mdash; every start is '''read''', and '''agent off''' turns it off.
+
+* '''agent off''', '''agent read''' and '''agent write''' ('''claude''' works the same), typed at the keyboard, set what an agent may do: nothing, read the output, or send lines too. Every start is '''read'''; switching profiles goes back to '''read'''; the prompt shows '''*''' while an agent may send. An '''agent''' or '''claude''' line sent through the bridge is refused: only you change it.
+* A line from an agent runs through the prompt, as if typed, in order with yours, and never over a line you're halfway through. It shows in magenta: '''(agent) L:Britannia> [where'''.
+* '''@agent''' ''text'' is a note for the agent: nothing goes to a shard; it goes to the transcript, where the agent reads it. '''@claude''' and '''@cody''' (Codex) do the same, naming which agent it's for.
+* Agents should confirm the exact line and the shard focus with you before sending one.
+
+From a command prompt:
+ UOAdmin --status                   the prompt, agent access, the shards
+ UOAdmin --read [n]                 the last n lines of the transcript (40)
+ UOAdmin --send [--wait n] line     run the line as if typed; print what followed (until 2 s of quiet)
+ UOAdmin --send [--wait n] --until "text" [--count n] line
+                                    the same, until n lines contain the text (for results that come later)
+
+== The MCP Server ==
+Optional, and off unless '''"mcp": { "enabled": true }''' is in uoadmin.json. UOAdmin can serve the [https://modelcontextprotocol.io Model Context Protocol], so an AI agent (such as Claude) drives it through documented, typed tools instead of scraping the console. The server runs inside UOAdmin, bound to '''localhost only''' (127.0.0.1): nothing off the machine can reach it, so there is no password or certificate to manage. It shares the one session the console uses &mdash; a tool call and the keyboard act on the same shards and focus.
+
+* '''Enable it''': '''"mcp": { "enabled": true, "port": 8760 }''' in uoadmin.json. The console prints the address at startup; '''"port"''' is optional (default 8760).
+* '''Point your agent''' at '''http://127.0.0.1:''port''/''' as a streamable-HTTP MCP server. Restart the client after adding the server. For Claude Code with the default port, run <code>claude mcp add --transport http uoadmin http://127.0.0.1:8760/</code>.
+* '''Tools''':
+** '''uoa_status''' &mdash; reports the active profile, focus, and every shard session.
+** '''uoa_select''' &mdash; sets the shared console focus.
+** '''uoa_await_up''' &mdash; checks a configured '''shard''' name or alias, such as TC. '''timeoutSeconds''' defaults to 10 and accepts 1 through 20. It reports whether the shard answered the readiness probe and how long it waited. It uses the active profile and preserves the current focus.
+** '''uoa_login''' &mdash; uses configured cached credentials and returns per-shard results. Give a '''shard''' name or alias, or omit it to use the console focus. Set '''direct''' to connect to the shard port. Login requires '''agent write''' entered at the UOAdmin keyboard (on whatever profile is active, remote included).
+** '''uoa_send''' &mdash; runs one raw console '''line''', such as <code>[stats</code>. MCP offers this tool by default. Set '''allowSend''' to false in the '''mcp''' object and restart UOAdmin to hide it. It requires keyboard-enabled '''agent write''' (on whatever profile is active, remote included). The console shows the line and its staff command targets. Optional '''waitSeconds''', '''until''', and '''count''' control transcript capture. Other console output can appear in the same window.
+: Each tool returns a structured result.
+
+Enabling '''mcp''' in uoadmin.json serves these tools on localhost. Status, selection, and readiness are available with the bridge in read mode.
+
+== Troubleshooting ==
+* '''Can't connect to ''host:port'': ConnectionRefused.''' Nothing is listening there: the shard isn't running, or the port in uoadmin.json is wrong. On a local profile, check the shard is started.
+* '''closed the connection at login''' The game server refused the login: a wrong password, an account without access, or a shard that's starting or stopping. '''forget''' ''account'' if the password changed.
+* '''Character ''name'' not found''' The account has no such character on that shard; the message lists the ones it has.
+* '''target cursors aren't supported''' The command wanted a click. Name the target instead: '''[self ...''', '''[online ... where ...'''.
+* '''Too long''' The server takes at most 128 characters of speech.
+* '''(cliloc 500000)''' UOAdmin couldn't find Cliloc.enu; set '''cliloc''' in uoadmin.json.
+* Every shard dropped at once? Look for a restart on the server, or a network outage, before anything else. A computer going to sleep is handled (see [[#Sleep|Sleep]]).
+
+== Files ==
+* '''UOAdmin.exe''', '''uoadmin.json''': the program and its settings.
+* '''Logs\transcript-''date''.log''': the [[#Transcript|transcript]].
+* '''%LOCALAPPDATA%\UOAdmin\credentials.dat''': cached passwords, encrypted for your Windows login.
+* '''%LOCALAPPDATA%\UOAdmin\mute.json''': the muted patterns.

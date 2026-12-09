@@ -1,0 +1,69 @@
+{
+  // UOAdmin configuration. Copy this file to "uoadmin.json" (beside UOAdmin.exe) and fill it in.
+  // Lines starting with // are comments. Paths are relative to this file.
+  // Until you replace the <...> placeholders, UOAdmin reminds you at every start.
+
+  // The client version UOAdmin reports to the game server. Change it if your server requires another.
+  "client": "6.0.1.10",
+
+  // Optional: the path to the client's Cliloc.enu, for messages the server sends as numbers. Without it,
+  // UOAdmin looks beside UOAdmin.exe and then in the usual UO install folders; failing that, a message
+  // shows as its number.
+  // "cliloc": "C:\\Program Files (x86)\\Electronic Arts\\Ultima Online Classic\\Cliloc.enu",
+
+  // Optional: the prefix that marks a line as a server command (sent to the shard) rather than a local
+  // console command. "[" by default -- the RunUO/ServUO command prefix. Set it if your server differs.
+  "commandPrefix": "[",
+
+  // Optional: short names for select (select BR -> Britannia). Shared by every profile; no spaces/commas.
+  "aliases": {
+    "BR": "Britannia",
+    "FT": "Felucca Test"
+  },
+
+  // Optional: the in-process MCP server for AI agents (e.g. Claude), bound to localhost only.
+  // "enabled" (default false) turns it on; "port" (default 8760) is its loopback port; "allowSend"
+  // (default true) lets agents send raw console lines. MCP login/send also require "agent write" typed
+  // at the UOAdmin keyboard (on whatever profile is active, remote included).
+  "mcp": { "enabled": false, "port": 8760, "allowSend": true },
+
+  // One profile per set of shards. Name them as you like (not only local/remote). UOAdmin starts on the
+  // profile named "local" if there is one, else the first in the file. The prompt shows each profile's
+  // first letter (or set "letter" to choose). Passwords never go here: UOAdmin asks once and caches them
+  // encrypted for your Windows login.
+  "profiles": {
+
+    "local": {
+      "host": "127.0.0.1",
+      // The login server's port (default 2593 if omitted).
+      "loginPort": 2593,
+      // Optional direct connect (used automatically when the login server is down, or with "login direct"):
+      // each shard's server-list name -> its game port, in login order.
+      "direct": { "Britannia": 2594, "Felucca Test": 2595 },
+      // Optional: staff commands said on each shard as soon as the character is in the world.
+      // "[self set hidden true" logs you in hidden, quietly.
+      "onLogin": [ "[self set hidden true" ],
+      // Who logs in where: per shard, a list of account + character tried in order (the second is the
+      // fallback, used when the first can't get in). "default" covers every shard not named. A shard's
+      // name is its name in the login server's list.
+      "logins": {
+        "default": [
+          { "account": "<your account>", "character": "<Your Character>" }
+        ]
+      }
+    },
+
+    "remote": {
+      "host": "<your.server.com>",
+      "loginPort": 2593,
+      "direct": { "Britannia": 2594, "Felucca Test": 2595 },
+      "onLogin": [ "[self set hidden true" ],
+      "logins": {
+        "default": [
+          { "account": "<your account>", "character": "<Your Character>" }
+        ]
+      }
+    }
+
+  }
+}
