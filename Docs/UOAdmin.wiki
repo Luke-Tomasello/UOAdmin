@@ -149,14 +149,16 @@ A shard that's sitting idle still talks: world saves, for example. '''mute''' hi
  L:All> mute "The world is saving*"
  Muted "The world is saving*".
 
-A pattern matches the whole message, ignoring case; '''*''' matches anything. Muted patterns are kept between runs. Only shard messages can be muted, never UOAdmin's own red lines or a server alert. '''status''' counts what was hidden.
+A pattern matches the whole message, ignoring case; '''*''' matches anything. Muted patterns are kept between runs. Only shard messages can be muted, never UOAdmin's own red lines or a recognized event tag. '''status''' counts what was hidden.
 
-== Server Alerts ==
-Any System Message that starts with '''Exception:''' is a server alert. UOAdmin shows it in red, plays the high double tone, and never mutes it:
+== Event Tags ==
+A server can start a System Message with a bracketed category &mdash; '''[Exception] ...''', '''[Connection] ...''', '''[Command] ...''' &mdash; and UOAdmin colors it (and optionally dings or hides it) from the '''events''' table in '''uoadmin.json'''. A recognized tag is stripped from the line and, being a deliberate event, is never touched by the mute list:
 
- [Britannia] Exception: NullReferenceException: Object reference not set to an instance of an object at Spawner.OnTick (Spawner.cs:812)
+ [Britannia] NullReferenceException: Object reference not set to an instance of an object at Spawner.OnTick (Spawner.cs:812)
 
-Alerts need your server's help: UOAdmin only shows them. A shard that catches an exception can send a one-line System Message starting "Exception:" to its online staff, and UOAdmin, sitting in the corner, tells you at once. (Angel Island's shards do this for staff who set '''[self set serveralerts true''', which is why that line is in Angel Island's onLogin.) A server that sends none simply never alerts.
+By default '''exception''' is red and rings the bell, '''connection''' is yellow, and '''command''' is cyan. Override a default or add your own category &mdash; a color name ('''"foo": "magenta"'''), or an object ('''{ "color": "red", "bell": true, "mute": false }'''). A '''[Tag]''' that isn't in the table is shown as-is, so ordinary bracketed server text is never eaten.
+
+Event tags need your server's help: UOAdmin only shows them. Which categories a server sends is its business, usually a per-session subscription you put in '''onLogin''' &mdash; on Angel Island, '''[AdminEvents Connection Command Exception''', replayed on every login and reconnect. A server that tags nothing simply shows plain lines. (A merging category like '''exception''' has its repeats collapsed on the server: one line, then "(repeated N more times in the last minute)".)
 
 == The Bell ==
 UOAdmin makes a sound for what you'd want to hear from across the room:
@@ -218,12 +220,16 @@ UOAdmin reads '''uoadmin.json''' beside UOAdmin.exe (or the file named on its co
   // optional: the in-process MCP server for AI agents, localhost only (off unless enabled)
   "mcp": { "enabled": false, "port": 8760 },
 
+  // optional: the look of server event tags ([Exception], [Connection], ...). Defaults: exception red +
+  // bell, connection yellow, command cyan. Override one or add your own (a color, or an object).
+  // "events": { "exception": "red", "connection": "yellow", "command": "cyan", "foo": "magenta" },
+
   "profiles": {
     "local": {
       "host": "127.0.0.1",
       "loginPort": 2593,
       "direct": { "Britannia": 2594, "Felucca Test": 2595 },
-      "onLogin": [ "[self set hidden true" ],
+      "onLogin": [ "[self set hidden true", "[AdminEvents Connection Command Exception" ],
       "logins": {
         "default": [
           { "account": "admin", "character": "Admin" },
@@ -238,7 +244,7 @@ UOAdmin reads '''uoadmin.json''' beside UOAdmin.exe (or the file named on its co
       "host": "shards.example.com",
       "loginPort": 2593,
       "direct": { "Britannia": 2594, "Felucca Test": 2595 },
-      "onLogin": [ "[self set hidden true" ],
+      "onLogin": [ "[self set hidden true", "[AdminEvents Connection Command Exception" ],
       "logins": {
         "default": [ { "account": "admin", "character": "Admin" } ]
       }
@@ -258,6 +264,8 @@ UOAdmin reads '''uoadmin.json''' beside UOAdmin.exe (or the file named on its co
 |-
 | '''commandPrefix''' || The mark that makes a line a server command (sent to the shards) instead of a local console command. Default ''['', the RunUO/ServUO command prefix; set it if your server's differs.
 |-
+| '''events''' || Optional: the look of server event tags. Each category ('''exception''', '''connection''', '''command''', or your own) is a color name or an object ('''{ "color", "bell", "mute" }'''). Overrides or extends the built-in defaults (exception red + bell, connection yellow, command cyan). See [[#Event Tags|Event Tags]].
+|-
 | '''mcp''' || Optional in-process MCP server for AI agents (e.g. Claude), bound to localhost only. '''enabled''' (default off) turns it on; '''port''' is its loopback port (default 8760). See [[#The MCP Server|The MCP Server]]. (The agent bridge needs no setting: it is always there, controlled by '''agent'''.)
 |-
 | '''profiles''' || One per set of shards: usually '''local''' (your own machine) and '''remote''' (your live servers). Name them as you like, any number. UOAdmin starts on the one named '''local''' if there is one, else the first in the file. Each profile's name is also a command that switches to it ('''local''', '''remote''', or whatever you call it), and '''profile''' ''name'' switches to any.
@@ -270,7 +278,7 @@ UOAdmin reads '''uoadmin.json''' beside UOAdmin.exe (or the file named on its co
 |-
 | ''profile'' '''direct''' || Optional, for direct connect: each shard's server list name and its game port, in the order to log in.
 |-
-| ''profile'' '''onLogin''' || Optional: staff commands said on each shard as soon as your character is in the world. '''[self set hidden true''' logs you in hidden, quietly ('''[self hide''' puffs smoke every time, even when you're already hidden).
+| ''profile'' '''onLogin''' || Optional: staff commands said on each shard as soon as your character is in the world, and again on reconnect. '''[self set hidden true''' logs you in hidden, quietly ('''[self hide''' puffs smoke every time, even when you're already hidden); '''[AdminEvents Connection Command Exception''' (Angel Island) subscribes this session to the event tags you want (see [[#Event Tags|Event Tags]]).
 |-
 | ''profile'' '''logins''' || Who logs in where: per shard, a list of '''account''' and '''character''', tried in order (the second is a fallback, used when the first can't get in). '''default''' covers every shard not named. A shard's name is its name in the login server's list. The login server itself is reached with the first account in '''default'''.
 |}

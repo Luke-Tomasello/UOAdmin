@@ -158,6 +158,15 @@
  *      A typed line (or an MCP send) is a server command, sent to the shards, when it starts with the
  *      configured command prefix (AdminConfig.CommandPrefix, "[" by default); otherwise it's a local
  *      console command. Was hardcoded to "[".
+ *  12/09/2026, Luke (admin event tags)
+ *      A System Message that starts with a bracketed category ("[Exception] ...", "[Connection] ...",
+ *      "[Command] ...") is colored, dinged and hidden from the "events" table (AdminConfig.EventStyles):
+ *      exception is red and dings, connection yellow, command cyan by default, and an admin may recolor
+ *      them or add their own. Generalizes the old "Exception:"-prefix rule into that table; a recognized
+ *      tag is stripped from the line and isn't touched by the mute list (it's a deliberate event), a
+ *      category with "mute": true is hidden, and an unknown [Tag] is shown verbatim. Which categories a
+ *      server sends is a subscription in onLogin ("[AdminEvents Connection Command Exception" on Angel
+ *      Island), replayed on every login and reconnect.
  */
 
 using System.Net;
@@ -206,7 +215,7 @@ namespace UOAdmin.Shell
                 ["status"] = (_ => Status(), "status", "profile, logins, cached passwords, shards"),
                 ["forget"] = (Forget, "forget [account]", "delete cached passwords (all of this profile's, or one account's)"),
                 ["mute"] = (Mute, "mute [\"text\"|list|remove <n>]", "hide shard messages that match (* = anything); kept between runs"),
-                ["bell"] = (Bell, "bell [on|off]", "a sound when a shard disconnects (low) or reports an exception (high)"),
+                ["bell"] = (Bell, "bell [on|off]", "a sound when a shard disconnects (low) or an alerting event arrives (high)"),
                 ["agent"] = (Agent, "agent [off|read|write]", "control agent access to the bridge (alias: claude)"),
                 ["cls"] = (_ => ClearScreen(), "cls", "clear the screen"),
                 ["version"] = (_ => Console.WriteLine($"UOAdmin {Version} (built {BuildDate})"), "version", "which UOAdmin this is"),
@@ -1002,11 +1011,19 @@ namespace UOAdmin.Shell
         // every shard's messages are shown, focused or not (a countdown elsewhere still matters)
         private void OnSystemMessage(ShardSession session, string text)
         {
-            // a server alert (the shard's Herald, for staff with ServerAlerts set): red, and never muted
-            if (text.StartsWith("Exception:", StringComparison.Ordinal))
+            // a server event tag ("[Exception] ...", "[Connection] ...", a server's own "[foo] ..."): the
+            // "events" table says its color, whether it dings, whether it's hidden. A recognized tag is
+            // stripped and deliberate, so the mute list (world-save spam) never touches it.
+            if (TryEventTag(text, out string tag, out string body) && m_Config.EventStyles.TryGet(tag, out EventStyle style))
             {
-                Show($"{Tag(session)}{text}", Bad);
-                Ding(Sound.Exception);
+                if (style.Mute)
+                {
+                    Interlocked.Increment(ref m_MutedCount);   // still the shard's "last:" in status
+                    return;
+                }
+                if (style.Bell)
+                    Ding(Sound.Exception);
+                Show($"{Tag(session)}{body}", style.Color ?? Focused(session));
                 return;
             }
             if (m_Mute.Matches(text))
@@ -1015,6 +1032,26 @@ namespace UOAdmin.Shell
                 return;
             }
             Show($"{Tag(session)}{text}", Focused(session));
+        }
+
+        // a leading "[Tag] " marks a server event: Tag is one bracketed word, body is the rest. Anything
+        // else (no bracket, a space inside the brackets, nothing after) isn't a tag, so the line is shown
+        // as it came -- ordinary bracketed server text is never eaten.
+        private static bool TryEventTag(string text, out string tag, out string body)
+        {
+            tag = "";
+            body = "";
+            if (text.Length < 3 || text[0] != '[')
+                return false;
+            int close = text.IndexOf(']');
+            if (close < 2)
+                return false;
+            string name = text.Substring(1, close - 1);
+            if (name.IndexOf(' ') >= 0)
+                return false;
+            tag = name;
+            body = text[(close + 1)..].TrimStart();
+            return true;
         }
 
         // server text not to print (world save spam); only server text, never UOAdmin's own red lines
@@ -1058,7 +1095,7 @@ namespace UOAdmin.Shell
             Ding(Sound.Disconnect);
         }
 
-        // A sound for what you'd want to hear from across the room: a shard dropped (low), an exception (high).
+        // A sound for what you'd want to hear from across the room: a shard dropped (low), an alerting event (high).
         // One per burst: a maintenance shutdown drops every shard within seconds, and that's one ding, not seven.
         private enum Sound { Disconnect, Exception }
         private static readonly TimeSpan DingQuiet = TimeSpan.FromSeconds(5);
@@ -1107,7 +1144,7 @@ namespace UOAdmin.Shell
                 Console.WriteLine("bell on, bell off, or bell alone to see which.");
                 return;
             }
-            Console.WriteLine($"Bell {(m_Bell ? "on: a low tone when a shard disconnects, a high double tone for an exception" : "off")}.");
+            Console.WriteLine($"Bell {(m_Bell ? "on: a low tone when a shard disconnects, a high double tone for an alerting event" : "off")}.");
         }
 
         private void OnNotice(ShardSession session, string text) => Show($"{Tag(session)}UOAdmin: {text}", Focused(session));

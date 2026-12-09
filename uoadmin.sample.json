@@ -27,6 +27,12 @@
   // at the UOAdmin keyboard (on whatever profile is active, remote included).
   "mcp": { "enabled": false, "port": 8760, "allowSend": true },
 
+  // Optional: the look of server event tags. A server can start a System Message with a bracketed
+  // category ("[Exception] ...", "[Connection] ...") and UOAdmin colors it from this table. Built-in
+  // defaults: exception red + bell, connection yellow, command cyan. Override one or add your own -- a
+  // color name, or { "color": "...", "bell": true, "mute": false }; an unknown tag is shown as-is.
+  // "events": { "exception": "red", "connection": "yellow", "command": "cyan", "foo": "magenta" },
+
   // One profile per set of shards. Name them as you like (not only local/remote). UOAdmin starts on the
   // profile named "local" if there is one, else the first in the file. The prompt shows each profile's
   // first letter (or set "letter" to choose). Passwords never go here: UOAdmin asks once and caches them
@@ -40,10 +46,11 @@
       // Optional direct connect (used automatically when the login server is down, or with "login direct"):
       // each shard's server-list name -> its game port, in login order.
       "direct": { "Britannia": 2594, "Felucca Test": 2595 },
-      // Optional: staff commands said on each shard as soon as the character is in the world. These are
-      // examples (RunUO / Angel Island style) -- use whatever your server understands. "[self set hidden true"
-      // logs you in hidden, quietly.
-      "onLogin": [ "[self set hidden true" ],
+      // Optional: staff commands said on each shard as soon as the character is in the world (and again on
+      // reconnect). These are examples (RunUO / Angel Island style) -- use whatever your server understands.
+      // "[self set hidden true" logs you in hidden, quietly; "[AdminEvents ..." subscribes this session to
+      // the server event tags you want (see "events" above).
+      "onLogin": [ "[self set hidden true", "[AdminEvents Connection Command Exception" ],
       // Who logs in where: per shard, a list of account + character tried in order (the second is the
       // fallback, used when the first can't get in). "default" covers every shard not named. A shard's
       // name is its name in the login server's list.
@@ -58,7 +65,7 @@
       "host": "<your.server.com>",
       "loginPort": 2593,
       "direct": { "Britannia": 2594, "Felucca Test": 2595 },
-      "onLogin": [ "[self set hidden true" ],
+      "onLogin": [ "[self set hidden true", "[AdminEvents Connection Command Exception" ],
       "logins": {
         "default": [
           { "account": "<your account>", "character": "<Your Character>" }

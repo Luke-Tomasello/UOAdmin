@@ -47,6 +47,15 @@
  *      "commandPrefix": the mark that makes a line a server command (sent to the shard) instead of a
  *      local console command, "[" by default (the RunUO/ServUO prefix). onLogin commands and typed
  *      lines are tested against it; set it if your server's prefix differs.
+ *  12/09/2026, Luke (admin event tags)
+ *      "events": the category table for server event tags. A server can start a System Message with a
+ *      bracketed category ("[Exception] ...", "[Connection] ...", "[Command] ...") and UOAdmin colors it,
+ *      optionally dings, optionally hides it. Each category is a color name ("red") or an object
+ *      ({ "color": "red", "bell": true, "mute": false }). Baked defaults (exception red + dings, connection
+ *      yellow, command cyan) are overridden or extended here; an admin adds their own ("foo": "magenta")
+ *      for a server that tags "[foo] ...". Built into EventStyles at load (Config\EventStyles.cs); an
+ *      unknown tag is shown verbatim. Which categories a server sends is its business (on Angel Island a
+ *      per-session subscription, "[AdminEvents Connection Command Exception" in onLogin).
  */
 
 using System.Text.Json;
@@ -173,6 +182,15 @@ namespace UOAdmin.Config
         // short names for select: alias -> the shard's server list name (UP -> Upheaval)
         public Dictionary<string, string> Aliases { get; set; } = new();
 
+        // optional: the look of server event tags. A category ([Exception], [Connection], ...) maps to a
+        // color name ("red") or an object ({ "color": "red", "bell": true, "mute": false }). Overrides or
+        // extends the baked defaults; built into EventStyles at load. See Config\EventStyles.cs.
+        public Dictionary<string, JsonElement>? Events { get; set; }
+
+        // the built category table (baked defaults + "events"); used to color/ding/hide an inbound [Tag]
+        [JsonIgnore]
+        public EventTable EventStyles { get; private set; } = EventTable.Defaults();
+
         // direct connect, shared default: the shard's server list name -> its Ports.json key, in login
         // order. A profile with its own "direct" uses that instead. Kept for configs written before
         // per-profile direct (the login port and direct ports used to live only in Ports.json).
@@ -265,6 +283,8 @@ namespace UOAdmin.Config
             CommandPrefix = (CommandPrefix ?? "").Trim();
             if (CommandPrefix.Length is 0 or > 4)
                 throw new ConfigException($"{FilePath}: \"commandPrefix\" must be 1-4 characters (the mark for a server command, \"[\" by default).");
+
+            EventStyles = EventTable.Build(Events, FilePath);
 
             foreach (var (name, profile) in Profiles)
             {

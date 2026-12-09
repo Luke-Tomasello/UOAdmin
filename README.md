@@ -12,7 +12,7 @@ System Messages a shard sends your staff character: logins, saves, alerts, howev
 to surface them. Because that's all it is — standard System Messages — it works with any shard UOAdmin
 can log into; how you produce that text is your server's business.
 
-The `[…` commands shown here and in the manual (`[stats`, `[self set serveralerts true`, …) are
+The `[…` commands shown here and in the manual (`[stats`, `[AdminEvents Connection Command Exception`, …) are
 examples from a RunUO-style server (Angel Island); yours may differ. The leading `[` is just the
 default command prefix, configurable with `commandPrefix`.
 
@@ -47,10 +47,15 @@ Colors: **green** = in game (each shard as it enters, "In game on 7 of 7", `stat
 trouble (a shard disconnected, a login that failed, a command not sent, the login server down);
 **yellow** = the focused shards' messages. A `logout` you asked for stays plain.
 
-Server alerts (an Angel Island feature): with `[self set serveralerts true` in `onLogin` (an example —
-Angel Island's), a shard sends its exceptions to UOAdmin as one-line summaries (`Exception: NullReferenceException: ... at
-...`), shown in **red** and never muted. Repeats are merged on the server: one line, then "(repeated
-N more times in the last minute)".
+Event tags: a server can start a System Message with a bracketed category — `[Exception] …`,
+`[Connection] …`, `[Command] …` — and UOAdmin colors it (and optionally dings or hides it) from a small
+table you own, the `events` section of `uoadmin.json`. By default `exception` is **red** and rings the
+bell, `connection` is **yellow**, `command` is **cyan**; a tagged line is deliberate, so the mute list
+never hides it. Add your own — `"events": { "foo": "magenta" }` — have your server tag a line `[foo] …`,
+and it shows magenta. A tag that isn't in the table is shown as-is, so ordinary bracketed server text is
+never eaten. Which categories a server sends you is its business, usually a subscription you put in
+`onLogin`: on Angel Island, `[AdminEvents Connection Command Exception`. (Repeats of a merging category
+like `exception` are collapsed on the server: one line, then "(repeated N more times in the last minute)".)
 
 Muting: `mute` hides matching shard messages (the world save lines, say), so UOAdmin can sit
 watching every shard and show only what matters. A pattern matches the whole message, case
