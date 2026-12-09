@@ -1,10 +1,10 @@
 # UOAdmin
 
-A staff console for Ultima Online shards, for RunUO-family servers (RunUO 2.x and the servers built
-on it) and for setups that run several worlds behind one login server. It logs a staff character into
-every shard, one at a time, sends staff commands exactly as you type them in game
-(e.g. `[maintenance shutdown`), and shows each shard's System Messages tagged with the shard's name —
-one window for everything your shards are saying.
+A staff console for Ultima Online shards, compatible with any server that follows the UO packet
+protocol. Useful for managing a single shard, its value increases with the number of shards you
+administer. It logs a staff character into each shard, one at a time, sends staff commands exactly as
+you would type them in-game (e.g. `[maintenance shutdown`), and displays System Messages tagged with
+their originating shard's name, providing a single window into everything your shards are saying.
 
 **About the command examples:** UOAdmin defines no game commands of its own — it sends whatever your
 server understands. The `[…` commands shown in this README and the manual (`[stats`,
