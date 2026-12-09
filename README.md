@@ -6,10 +6,15 @@ administer. It logs a staff character into each shard, one at a time, sends staf
 you would type them in-game (e.g. `[maintenance shutdown`), and displays System Messages tagged with
 their originating shard's name, providing a single window into everything your shards are saying.
 
-**About the command examples:** UOAdmin defines no game commands of its own — it sends whatever your
-server understands. The `[…` commands shown in this README and the manual (`[stats`,
-`[self set serveralerts true`, …) are examples from a RunUO-style server (Angel Island); yours may
-differ. The leading `[` is just the default command prefix, configurable with `commandPrefix`.
+**How it works:** UOAdmin is a two-way text pipe. It sends the commands you type or configure — it
+defines none of its own, so they're whatever your server understands — and it displays the standard
+System Messages a shard sends your staff character: logins, saves, alerts, however your server chooses
+to surface them. Because that's all it is — standard System Messages — it works with any shard UOAdmin
+can log into; how you produce that text is your server's business.
+
+The `[…` commands shown here and in the manual (`[stats`, `[self set serveralerts true`, …) are
+examples from a RunUO-style server (Angel Island); yours may differ. The leading `[` is just the
+default command prefix, configurable with `commandPrefix`.
 
 UOAdmin is a console program: no map, no paperdoll, no target cursor. It needs no Ultima Online client
 (if one is installed, it borrows its `Cliloc.enu` to show the messages servers send as numbers). The
