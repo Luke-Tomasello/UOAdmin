@@ -17,6 +17,27 @@
 
 /* UOAdmin\Core\UoaCommandService.cs
  * ChangeLog:
+ *  12/10/2026, Luke (agent chat + event watch)
+ *      Two bounded, cursor-drained rings on the shared service: an agent inbox (operator @agent lines in)
+ *      and an event feed (the shard event lines the console receives in). EnqueueAgentMessage / EnqueueEvent
+ *      fill them (from Interpreter's @agent handler and OnSystemMessage); DrainAgentMessages / DrainEvents
+ *      back the MCP poll tools (Mcp\UoaTools.cs) so an agent's poll loop never sees a line twice. Records
+ *      AgentMessage/AgentInbox and ShardEvent/EventFeed are those tools' JSON payloads. Bounded (200)
+ *      sliding windows: once full, a new line evicts the oldest -- normal, so nothing is logged on eviction
+ *      (logging under m_StateLock would also invert the lock order against the console's OutputLock). Each
+ *      poll returns FirstSeq, the oldest sequence still retained, so a watcher below it knows it missed
+ *      evicted lines even with a filter active.
+ *  12/10/2026, Luke (events url discovery)
+ *      StatusSnapshot gains EventsUrl, and BuildStatus fills it (ws://127.0.0.1:<port>/events) when the
+ *      stream is enabled, else null -- so uoa_status advertises the push endpoint and an agent need not be
+ *      told the URL out of band.
+ *  12/10/2026, Luke (events websocket)
+ *      Push support for the WebSocket event stream (Mcp\EventsSocket.cs). EventAppended/AgentAppended are
+ *      bare wake signals raised after each enqueue (outside m_StateLock); the socket reads the ring by
+ *      cursor, so they only say "re-read" and ordering is always the ring's. StreamId is a per-process,
+ *      per-profile-switch identity so an old cursor can't carry to a new profile (SwitchProfile clears both
+ *      rings and re-mints it). EventRange/AgentHeadSeq are cheap head reads for the ready frame and the
+ *      inbox nudge.
  *  12/08/2026, Luke (generic / public release)
  *      The login server port and the direct shards are the active profile's (ResolvedLoginPort,
  *      DirectPorts), not a shared Ports.json: ping and the status snapshot read them per profile, and
@@ -78,7 +99,8 @@ namespace UOAdmin.Core
         string Host,
         int LoginServerPort,
         IReadOnlyList<string>? Focus,
-        IReadOnlyList<SessionInfo> Sessions);
+        IReadOnlyList<SessionInfo> Sessions,
+        string? EventsUrl = null);
 
     // the stable error codes (the interface design note's error enum): consumers branch on the code, not the text
     public enum UoaErrorCode
@@ -104,6 +126,22 @@ namespace UOAdmin.Core
 
     public sealed record AwaitUpResult(string Shard, int? Port, bool Up, PingResult? State, long WaitedMs,
         UoaErrorCode Code, string? Detail);
+
+    // ---- the two-way agent channel: operator chat in, shard events in (both drained by the MCP poll tools) ----
+
+    // one operator line typed to the agent (@agent/@mikey/...): the tag it came from and the text after it
+    public sealed record AgentMessage(long Seq, DateTime Ts, string From, string Text);
+
+    // what uoa_agent_poll returns: the messages after the caller's cursor, the oldest sequence still retained
+    // (so a watcher whose cursor is below it knows it missed messages the ring evicted), and the new head cursor
+    public sealed record AgentInbox(long FirstSeq, long LastSeq, IReadOnlyList<AgentMessage> Messages);
+
+    // one shard event UOAdmin received and painted: the shard, the event category tag if any, the line text
+    public sealed record ShardEvent(long Seq, DateTime Ts, string Shard, string? Category, string Text);
+
+    // what uoa_events_poll returns: the events after the caller's cursor, the oldest sequence still retained
+    // (loss detection, even with a filter active), and the new head cursor
+    public sealed record EventFeed(long FirstSeq, long LastSeq, IReadOnlyList<ShardEvent> Events);
 
     // Verb logic independent of how it is presented. Slice 1: config-only resolution helpers.
     // Slice 2: the status read model (one snapshot builder shared by the console, the bridge, and later MCP).
@@ -137,13 +175,108 @@ namespace UOAdmin.Core
                 m_Profile = profile;
                 m_Sessions.Clear();
                 m_Focus = null;
+                // the old profile's events/orders don't belong to the new one; a new StreamId voids any
+                // WebSocket cursor still held against the old stream
+                m_Events.Clear();
+                m_AgentInbox.Clear();
+                StreamId = Guid.NewGuid();
             }
+            // prod any WebSocket writer to re-evaluate: it finds its cursor below the (now empty) ring's head
+            // and closes, so the client reconnects and learns the new StreamId
+            EventAppended?.Invoke();
+            AgentAppended?.Invoke();
         }
 
         // what a front door just did, announced so the operator sees it. The console subscribes and shows each
         // one (the MCP server acts on this shared session; Adam watches it, as he watches the bridge's agent lines).
         public event Action<string>? Activity;
         public void Note(string text) => Activity?.Invoke(text);
+
+        // bare wake signals for the WebSocket event stream (Mcp/EventsSocket.cs): raised after a line is
+        // enqueued, carrying no payload -- the socket reads the ring by cursor, so these only say "re-read".
+        public event Action? EventAppended;
+        public event Action? AgentAppended;
+
+        // a new identity per process start and per profile switch, so a WebSocket client's cursor from an old
+        // stream can't carry over to a different profile's shards (the rings clear on a switch)
+        public Guid StreamId { get; private set; } = Guid.NewGuid();
+
+        // ---- the two-way agent channel: a bounded ring each for operator chat and for shard events ----
+        // Both are drained by cursor (Seq) through the MCP poll tools, so the agent's poll loop never sees a
+        // line twice. Bounded sliding windows: once full, each new line evicts the oldest -- normal, not an
+        // error, so nothing is logged on eviction (that would fire on every event once full, and would also
+        // invert the lock order: enqueue holds m_StateLock, a console Note wants OutputLock, while a reply
+        // holds OutputLock and wants m_StateLock). A watcher detects an evicted gap from FirstSeq instead.
+        private const int RingCap = 200;
+        private readonly LinkedList<AgentMessage> m_AgentInbox = new();
+        private readonly LinkedList<ShardEvent> m_Events = new();
+        private long m_AgentSeq;
+        private long m_EventSeq;
+
+        // an operator line to the agent, from the console's @agent handler. Thread: the console.
+        public void EnqueueAgentMessage(string from, string text)
+        {
+            lock (m_StateLock)
+            {
+                m_AgentInbox.AddLast(new AgentMessage(++m_AgentSeq, DateTime.UtcNow, from, text));
+                while (m_AgentInbox.Count > RingCap)
+                    m_AgentInbox.RemoveFirst();
+            }
+            AgentAppended?.Invoke();   // raised after the lock (r49's lock-order lesson)
+        }
+
+        // a shard event the console received, from OnSystemMessage. Thread: a shard connection's read loop.
+        public void EnqueueEvent(string shard, string? category, string text)
+        {
+            lock (m_StateLock)
+            {
+                m_Events.AddLast(new ShardEvent(++m_EventSeq, DateTime.UtcNow, shard, category, text));
+                while (m_Events.Count > RingCap)
+                    m_Events.RemoveFirst();
+            }
+            EventAppended?.Invoke();   // raised after the lock (r49's lock-order lesson)
+        }
+
+        // the agent messages after the caller's cursor (0 = all we still hold), oldest first, with FirstSeq =
+        // the oldest sequence still retained (head + 1 when empty: nothing retained, so caught up to the head).
+        public AgentInbox DrainAgentMessages(long afterSeq)
+        {
+            lock (m_StateLock)
+            {
+                long first = m_AgentInbox.First is { } oldest ? oldest.Value.Seq : m_AgentSeq + 1;
+                return new AgentInbox(first, m_AgentSeq, m_AgentInbox.Where(m => m.Seq > afterSeq).ToList());
+            }
+        }
+
+        // the shard events after the caller's cursor, oldest first, optionally narrowed to one shard and/or a
+        // case-insensitive substring (so a focused watch doesn't drag the whole feed over the wire each tick).
+        // LastSeq is the head either way -- the caller advances past events the filter dropped, by design; a
+        // watcher compares its cursor to FirstSeq to tell a filtered-out event from one the ring evicted unseen.
+        public EventFeed DrainEvents(long afterSeq, string? shard, string? contains, string? category = null)
+        {
+            lock (m_StateLock)
+            {
+                long first = m_Events.First is { } oldest ? oldest.Value.Seq : m_EventSeq + 1;
+                IEnumerable<ShardEvent> q = m_Events.Where(e => e.Seq > afterSeq);
+                if (!string.IsNullOrWhiteSpace(shard))
+                    q = q.Where(e => e.Shard.Equals(shard, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrWhiteSpace(category))
+                    q = q.Where(e => string.Equals(e.Category, category, StringComparison.OrdinalIgnoreCase));
+                if (!string.IsNullOrWhiteSpace(contains))
+                    q = q.Where(e => e.Text.Contains(contains, StringComparison.OrdinalIgnoreCase));
+                return new EventFeed(first, m_EventSeq, q.ToList());
+            }
+        }
+
+        // the oldest and newest event sequence still retained (when empty, FirstSeq = LastSeq + 1 = "nothing
+        // held, caught up to head"). For the WebSocket's ready frame and fresh-vs-resume cursor choice.
+        public (long FirstSeq, long LastSeq) EventRange
+        {
+            get { lock (m_StateLock) return (m_Events.First is { } oldest ? oldest.Value.Seq : m_EventSeq + 1, m_EventSeq); }
+        }
+
+        // the newest agent-message sequence (the inbox head), for a lightweight "you have mail" nudge
+        public long AgentHeadSeq { get { lock (m_StateLock) return m_AgentSeq; } }
 
         // the focus the console is on (select), or null = every shard
         public IReadOnlyList<string>? Focus
@@ -362,7 +495,13 @@ namespace UOAdmin.Core
                 foreach (ShardSession s in m_Sessions.Values)
                     list.Add(new SessionInfo(s.Shard, s.State, s.CharacterName, s.Login?.Account,
                         IsExplicit(profile, s), s.Reason, s.Since, s.LastMessage));
-                return new StatusSnapshot(profile.Name, profile.Host, profile.ResolvedLoginPort, m_Focus, list);
+                // when the event stream is on, tell an agent where it is, so it can subscribe without being
+                // told the URL out of band (the WebSocket is not an MCP tool, so nothing else advertises it)
+                McpOptions? mcp = m_Config.Mcp;
+                string? eventsUrl = mcp is { Enabled: true, Events: true }
+                    ? $"ws://127.0.0.1:{mcp.Port}/events"
+                    : null;
+                return new StatusSnapshot(profile.Name, profile.Host, profile.ResolvedLoginPort, m_Focus, list, eventsUrl);
             }
         }
 

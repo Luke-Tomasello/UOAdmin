@@ -80,7 +80,7 @@ shard's `last:` still shows its latest message, muted or not.
 | `mute` (`mute list`) / `mute remove <n>` | the muted patterns, numbered / unmute one |
 | `bell [on\|off]` | a sound when a shard disconnects (low tone) or reports an exception (high double tone); one per burst, so a shutdown of every shard is one ding |
 | `agent [off\|read\|write]` (`claude` is the same) | what agents may do through the bridge (below); read at every start |
-| `@agent <text>` | a note for whichever agent reads the transcript: nothing is sent to a shard |
+| `@agent <text>` | a line to whichever agent is connected: it shows in the transcript and, over MCP, is queued for the agent to read (`uoa_agent_poll`); nothing is sent to a shard. Keyboard only — the bridge can't forge one |
 | `@claude <text>` or `@mikey <text>` / `@cody <text>` | the same note, meant for Claude / for Codex |
 | `cls` | clear the screen |
 | `version` | which UOAdmin this is (also in the banner) |
@@ -193,9 +193,83 @@ The tools return structured results:
   It also requires keyboard-enabled `agent write`. UOAdmin echoes the line and exact staff
   command targets at dispatch. `waitSeconds` limits output collection, and `until` with `count`
   can wait for matching transcript lines. Other console output can appear in the same window.
+  Optional `shard` (a server-list name or alias) routes one staff command to a single shard for that
+  call only, resolved and verified in game at dispatch, **without changing the console focus** — so an
+  agent watching every shard can act on just the one that needs it.
+
+The next tools form a two-way channel between the operator and a connected agent, so the agent can be
+told to watch for something and report or act on it. On by default; set `"allowChat": false` in `mcp`
+to hide `uoa_agent_say`:
+
+- **`uoa_agent_poll`** drains the operator lines typed to the agent (`@agent …`, keyboard only) since
+  the caller's cursor, oldest first. Read-only.
+- **`uoa_events_poll`** drains the shard event feed (the `[Connection] [Command] [Exception]` lines a
+  server tags) since the caller's cursor, with optional `shard`, `category`, and `contains` filters.
+  Read-only. This is the **pull** path; the WebSocket below is the **push** path onto the same feed.
+- **`uoa_agent_say`** prints one line into the console as the agent speaking back (magenta, `@agent: …`).
+  It is chat, not a command — it cannot touch a shard; use `uoa_send` for that.
+
+### The event stream (WebSocket)
+
+Opt-in with `"events": true` in the `mcp` object (default off). UOAdmin then serves a **localhost-only**
+WebSocket at **`ws://127.0.0.1:<port>/events`** on the same port as the MCP server, so an agent is woken
+the instant something happens instead of polling. It is **read-only out** — it carries events out and
+accepts nothing in, so it adds no new way to touch a shard; enforcement still goes through write-gated
+`uoa_send`. A page-origin request is refused, so a stray browser tab can't tap the feed. While the stream
+is on, `uoa_status` reports its address as `eventsUrl`, so a connected agent discovers it without being
+handed the URL.
+
+Each text frame is one JSON object tagged by `type`:
+
+- **`ready`** on connect — `streamId`, `profile`, and the retained sequence range. A fresh watch starts
+  at the head; reconnect with `?afterSeq=N` (within the same `streamId`) to resume. A UOAdmin restart or
+  profile switch mints a new `streamId`, so a stale cursor is ignored.
+- **`event`** — one shard event (the same shape `uoa_events_poll` returns). The feed defaults to
+  `category=Command` (GM actions); override with `?category=` (empty for all) or `?shard=` / `?contains=`.
+- **`inbox`** — a lightweight nudge that an `@agent` line arrived; fetch the text with `uoa_agent_poll`.
+- **`gap`** — the ring evicted past the client's cursor; the socket then closes so the client reconnects.
+
+In Claude Code, for example, point the `Monitor` tool at the URL:
+`Monitor({ ws: { url: "ws://127.0.0.1:8760/events?shard=Music%20Conservatory" } })`.
 
 Enabling `mcp` in `uoadmin.json` serves these tools on localhost. Status, selection, and readiness
 are available with the bridge in read mode.
+
+### Watch and enforce — a worked example
+
+The pieces above combine into a hands-off pattern: you tell the agent a rule in plain words, walk away,
+and it enforces it on the live shard without you watching. For example, a new staffer is being trained
+and shouldn't delete or add anything yet.
+
+**Set up once:** enable the MCP server with the event stream (`"mcp": { "enabled": true, "events": true }`),
+and give the agent an active connection — in Claude Code, that is a `Monitor` watch on the stream:
+`Monitor({ ws: { url: "ws://127.0.0.1:8760/events" } })`. Then type `agent write` (or `claude write`) at
+the keyboard so the agent is allowed to send — without it the agent can watch and report but not act
+(the `*` in the prompt, `L:All*>`, shows write is on).
+
+**Give the order.** At the console, type an `@agent` line that states the rule *and* the exact command to
+run on a breach:
+
+```
+@agent Watch "Cheezy Bob". He is not to Delete or Add anything until trained. If he does either, jail him: [jail where PlayerMobile Name ==~ "Cheezy Bob"
+```
+
+The agent reads it (the `@agent` line nudges it over the stream; it fetches the text with
+`uoa_agent_poll`) and says back what it will do (`uoa_agent_say`, shown magenta as `@agent: …`). Now walk
+away.
+
+**It enforces.** When Cheezy Bob deletes or adds something, the shard emits a `[Command]` event; the
+stream wakes the agent at once; it runs your jail line with `uoa_send`, routed to *that* shard via the
+`shard` argument so your `>All` focus is untouched, and confirms in the console:
+
+```
+@agent: Enforced: Cheezy Bob deleted a MusicBox on Music Conservatory, breaking your no-delete rule. Jailed for 12 hours.
+```
+
+Why this is safe to leave running: the `@agent` channel is **keyboard only** (the bridge cannot forge an
+order), the stream is **read-only out** (it can wake the agent but not touch a shard), and the command
+that runs is the one **you wrote** in your own order. The jail still goes through the ordinary
+write-gated `uoa_send`, so revoking `agent write` stops all enforcement instantly.
 
 ## uoadmin.json
 
@@ -215,7 +289,9 @@ full reference; in brief:
   account in `default`.
 - `aliases` (optional): short names for `select` (`"UP": "Upheaval"`), shared by every profile.
 - `mcp` (optional) configures the localhost MCP server. `enabled` defaults to false, `allowSend`
-  defaults to true, and `port` defaults to 8760. See [The MCP server](#the-mcp-server).
+  and `allowChat` default to true, `events` (the WebSocket event stream) defaults to false, `agentName`
+  (the voice prefix for `uoa_agent_say`) defaults to `agent`, and `port` defaults to 8760.
+  See [The MCP server](#the-mcp-server).
 - `ports` (optional): the path to a shards' `Ports.json`. With it, a profile's `loginPort` defaults to
   that file's login-server port and a `direct` value may be a key in it (e.g. `"SeasonsPort"`) instead
   of a number. Angel Island uses this; a standalone server needn't.

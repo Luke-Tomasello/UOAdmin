@@ -167,6 +167,14 @@
  *      category with "mute": true is hidden, and an unknown [Tag] is shown verbatim. Which categories a
  *      server sends is a subscription in onLogin ("[AdminEvents Connection Command Exception" on Angel
  *      Island), replayed on every login and reconnect.
+ *  12/10/2026, Luke (agent chat + event watch)
+ *      The two-way agent channel's console side. An @agent note from the keyboard is still kept in the
+ *      transcript, but it is now also queued for the agent (UoaCommandService.EnqueueAgentMessage), so
+ *      uoa_agent_poll can drain it -- the dead drop becomes the operator's inbox. A bridge-origin @agent
+ *      line is refused, not queued, so a client can't forge an operator order. OnSystemMessage tees every shown shard event into the event
+ *      feed (EnqueueEvent) so uoa_events_poll can watch it; muted lines are not fed. AgentSay paints the
+ *      agent's reply (uoa_agent_say) as one magenta line above the prompt, the way the bridge's agent lines
+ *      read -- chat only, never a command.
  */
 
 using System.Net;
@@ -406,7 +414,19 @@ namespace UOAdmin.Shell
             // if Claude is watching the transcript)
             if (IsAgentNote(line))
             {
-                Show("Agent note saved in the transcript.", ConsoleColor.DarkMagenta);
+                // the operator's channel to the agent: keyboard only. A bridge client never queues an order
+                // (it would forge an operator instruction the poller can't tell apart) -- it replies with
+                // uoa_agent_say instead.
+                if (fromBridge)
+                {
+                    Show("(mcp) @agent notes are the operator's; reply with uoa_agent_say.", Bad);
+                    return;
+                }
+                int gap = line.IndexOf(' ');
+                string tag = gap < 0 ? line : line[..gap];
+                string body = gap < 0 ? "" : line[(gap + 1)..].Trim();
+                m_Svc.EnqueueAgentMessage(tag, body);
+                Show("Agent note saved in the transcript (queued for the agent).", ConsoleColor.DarkMagenta);
                 return;
             }
 
@@ -665,7 +685,7 @@ namespace UOAdmin.Shell
         private sealed record SendDispatch(IReadOnlyList<string> Targets, UoaErrorCode Code, string? Detail);
 
         internal async Task<SendResult> QueueMcpSendAsync(string line, int waitSeconds, string? until, int count,
-            CancellationToken cancellationToken)
+            string? shard, CancellationToken cancellationToken)
         {
             line = line?.TrimStart('\uFEFF').Trim() ?? "";
             if (line.Length == 0 || line.Any(c => c is '\r' or '\n' or '\0') ||
@@ -682,6 +702,14 @@ namespace UOAdmin.Shell
             if (staffCommand && line.Length > ShardSession.MaxSpeech)
                 return new SendResult(false, Array.Empty<string>(), Array.Empty<string>(), null, UoaErrorCode.BadArgs,
                     $"The server takes at most {ShardSession.MaxSpeech} characters.");
+
+            // an optional per-command shard target: route a staff command to that one shard for this call only,
+            // leaving the operator's focus untouched (resolved + verified at dispatch, below). It only makes
+            // sense for a staff command -- a local console line has no shard.
+            shard = string.IsNullOrWhiteSpace(shard) ? null : shard.Trim();
+            if (shard != null && !staffCommand)
+                return new SendResult(false, Array.Empty<string>(), Array.Empty<string>(), null, UoaErrorCode.BadArgs,
+                    "A shard target applies only to a staff command (one starting with the command prefix).");
 
             if (string.IsNullOrEmpty(until))
                 until = null;
@@ -706,19 +734,51 @@ namespace UOAdmin.Shell
                     return;
                 }
 
-                var targets = m_Svc.SnapshotStaffTargets();
-                if (staffCommand && targets.Sessions.Count == 0)
+                (IReadOnlyList<string>? Focus, IReadOnlyList<ShardSession> Sessions) targets;
+                if (shard != null)
                 {
-                    dispatch.TrySetResult(new SendDispatch(Array.Empty<string>(), UoaErrorCode.NotLoggedIn,
-                        "No shard in focus is in game."));
-                    return;
+                    // route to the one named shard for this command, focus untouched. Resolved here on the
+                    // console thread, so focus (and the sessions) can't move under us between select and send
+                    // -- that dispatch race is why this exists. Profile is covered implicitly: the name is
+                    // resolved against the active profile's sessions, so a wrong-profile target just won't match.
+                    List<string> known = new() { "Administrative" };
+                    known.AddRange(m_Svc.Profile.DirectPorts.Select(d => d.Shard));
+                    known.AddRange(m_Svc.SessionNames);
+                    string? name = m_Svc.Resolve(shard, known.Distinct(StringComparer.OrdinalIgnoreCase).ToList(), out string? error);
+                    if (name == null)
+                    {
+                        if (dispatch.TrySetResult(new SendDispatch(Array.Empty<string>(), UoaErrorCode.UnknownShard, error)))
+                            Show($"(mcp) uoa_send: {error}", Bad);
+                        return;
+                    }
+                    if (!m_Svc.TryGetSession(name, out ShardSession? one) || one.State != SessionState.InGame)
+                    {
+                        string message = $"{name} is not in game.";
+                        if (dispatch.TrySetResult(new SendDispatch(Array.Empty<string>(), UoaErrorCode.NotLoggedIn, message)))
+                            Show($"(mcp) uoa_send: {message}", Bad);
+                        return;
+                    }
+                    targets = (new[] { name }, new[] { one });
                 }
+                else
+                {
+                    targets = m_Svc.SnapshotStaffTargets();
+                    if (staffCommand && targets.Sessions.Count == 0)
+                    {
+                        dispatch.TrySetResult(new SendDispatch(Array.Empty<string>(), UoaErrorCode.NotLoggedIn,
+                            "No shard in focus is in game."));
+                        return;
+                    }
+                }
+
                 string[] destinations = staffCommand ? targets.Sessions.Select(session => session.Shard).ToArray() : new[] { "UOAdmin" };
                 if (!dispatch.TrySetResult(new SendDispatch(destinations, UoaErrorCode.None, null)))
                     return;
 
-                string target = staffCommand ? string.Join(", ", destinations) :
-                    "UOAdmin, local focus " + (targets.Focus == null ? "All" : string.Join(", ", targets.Focus));
+                string target = !staffCommand
+                    ? "UOAdmin, local focus " + (targets.Focus == null ? "All" : string.Join(", ", targets.Focus))
+                    : shard != null ? destinations[0] + " (targeted, focus unchanged)"
+                    : string.Join(", ", destinations);
                 Show($"(mcp) uoa_send [{target}] {line}", ConsoleColor.Cyan);
                 try
                 {
@@ -1023,6 +1083,7 @@ namespace UOAdmin.Shell
                 }
                 if (style.Bell)
                     Ding(Sound.Exception);
+                m_Svc.EnqueueEvent(session.Shard, tag, body);   // tee: the agent's event feed (uoa_events_poll)
                 Show($"{Tag(session)}{body}", style.Color ?? Focused(session));
                 return;
             }
@@ -1031,6 +1092,7 @@ namespace UOAdmin.Shell
                 Interlocked.Increment(ref m_MutedCount);   // still the shard's "last:" in status
                 return;
             }
+            m_Svc.EnqueueEvent(session.Shard, null, text);   // tee: the agent's event feed (uoa_events_poll)
             Show($"{Tag(session)}{text}", Focused(session));
         }
 
@@ -1178,6 +1240,25 @@ namespace UOAdmin.Shell
             {
                 m_Editor.RefreshPrompt(Prompt);
                 Show("(mcp) " + text, ConsoleColor.Cyan);
+            }
+        }
+
+        // the agent speaking back into the console (uoa_agent_say): one magenta line above the prompt, the way
+        // the bridge's agent lines read. Chat only -- it never runs a command (that stays uoa_send). Show writes
+        // through the console, so the transcript records it, as for a bridge echo. Called on the MCP server's thread.
+        internal void AgentSay(string text)
+        {
+            string name = m_Config.Mcp?.AgentName is { Length: > 0 } configured ? configured : "agent";
+            text = (text ?? "").Replace('\r', ' ').Replace('\n', ' ').Trim();
+            if (text.Length == 0)
+                return;
+            const int Max = 2000;
+            if (text.Length > Max)
+                text = text[..Max] + "...";
+            lock (OutputLock)
+            {
+                m_Editor.RefreshPrompt(Prompt);
+                Show($"@{name}: {text}", ConsoleColor.Magenta);
             }
         }
 

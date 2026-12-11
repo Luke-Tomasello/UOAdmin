@@ -17,6 +17,21 @@
 
 /* UOAdmin\Mcp\UoaTools.cs
  * ChangeLog:
+ *  12/10/2026, Luke (events url discovery)
+ *      uoa_status now describes eventsUrl: the event stream's WebSocket address when it is enabled, so a
+ *      connected agent discovers the push endpoint from the MCP surface instead of being told the URL out
+ *      of band (the WebSocket is not itself an MCP tool). BuildStatus fills it.
+ *  12/10/2026, Luke (agent chat + event watch)
+ *      The two-way agent channel's tools, over the rings on UoaCommandService. UoaChatTools (read/safe,
+ *      always on with MCP): uoa_agent_poll drains the operator's @agent lines, uoa_events_poll drains the
+ *      shard event feed an agent watches to enforce a standing order -- both cursor-based (afterSeq/LastSeq)
+ *      so a poll loop never sees a line twice, each Note()ing its drain count. UoaSayTools: uoa_agent_say
+ *      prints one line as the agent talking back (Interpreter.AgentSay, magenta) -- chat, not a command, so
+ *      no write gate; registered only when mcp.allowChat (McpHost), mirroring uoa_send behind allowSend.
+ *      Also: uoa_send gains an optional shard target -- route a staff command to one shard for this command
+ *      only, resolved and verified in game at dispatch (on the console thread, so focus can't move under it),
+ *      leaving the operator's focus untouched. So an agent can watch against ALL and jail on the one shard
+ *      the event names without disturbing the console.
  *  11/27/2026, Adam (MCP visibility)
  *      uoa_send announces the attempted line at entry (svc.Note), so every raw send -- accepted, denied, or
  *      malformed -- opens with a "(mcp) uoa_send <line>" console line. Before, the early-return paths (bad args,
@@ -50,7 +65,8 @@ namespace UOAdmin.Mcp
         [McpServerTool(Name = "uoa_status")]
         [Description("Where UOAdmin stands: the active profile and its host, the login server port, the focus " +
             "(the shards the console is narrowed to; null = all), and every shard session -- which are in game " +
-            "and as whom. Read-only.")]
+            "and as whom. When the event stream is enabled, eventsUrl is its WebSocket address (subscribe to it " +
+            "for push instead of polling uoa_events_poll); otherwise eventsUrl is null. Read-only.")]
         public static StatusSnapshot Status(UoaCommandService svc)
         {
             svc.Note("uoa_status");
@@ -104,8 +120,9 @@ namespace UOAdmin.Mcp
     public sealed class UoaSendTools
     {
         [McpServerTool(Name = "uoa_send")]
-        [Description("Run one raw line through the local UOAdmin console. Requires agent write. Staff commands " +
-            "use the shard focus at dispatch. Returns the console output captured after the line runs.")]
+        [Description("Run one raw line through the local UOAdmin console. Requires agent write. A staff command " +
+            "goes to the shard focus at dispatch, unless you pass shard to target one shard for this command " +
+            "only. Returns the console output captured after the line runs.")]
         public static Task<SendResult> Send(
             UoaCommandService svc,
             Interpreter interpreter,
@@ -113,12 +130,81 @@ namespace UOAdmin.Mcp
             CancellationToken cancellationToken,
             [Description("Maximum seconds to collect output after dispatch (1-600).")] int waitSeconds = BridgeServer.DefaultWait,
             [Description("Optional case-insensitive text to wait for in console output.")] string? until = null,
-            [Description("How many lines must contain until. Defaults to 1.")] int count = 1)
+            [Description("How many lines must contain until. Defaults to 1.")] int count = 1,
+            [Description("Optional: route this staff command to one shard (its server-list name or alias, e.g. " +
+                "Music Conservatory) for this command only, without changing the console focus. Resolved and " +
+                "verified in game at dispatch; refused if that shard is not in game. Omit to use the focus.")]
+            string? shard = null)
         {
             // announce the attempt up front, on every path -- so the operator sees what was tried even when it is
             // refused or malformed (the accepted path also echoes the resolved target at dispatch). Verbose by design.
-            svc.Note("uoa_send " + line);
-            return interpreter.QueueMcpSendAsync(line, waitSeconds, until, count, cancellationToken);
+            svc.Note(shard is { Length: > 0 } ? $"uoa_send [{shard}] {line}" : "uoa_send " + line);
+            return interpreter.QueueMcpSendAsync(line, waitSeconds, until, count, shard, cancellationToken);
+        }
+    }
+
+    // the result of uoa_agent_say: whether the line was shown, and why not if it wasn't
+    public sealed record AgentSayResult(bool Shown, UoaErrorCode Code, string? Detail);
+
+    // the read/safe half of the two-way agent channel: drain the operator's messages and the shard event feed.
+    // Always registered with MCP (no write gate -- reading what the operator typed, or what a shard broadcast,
+    // never acts on anything). Both poll by cursor so the agent's loop never sees a line twice.
+    [McpServerToolType]
+    public sealed class UoaChatTools
+    {
+        [McpServerTool(Name = "uoa_agent_poll")]
+        [Description("Drain the operator messages typed to the agent (@agent/@mikey/...) since the caller's " +
+            "cursor, oldest first. Pass the LastSeq you get back as afterSeq next time so a line is never seen " +
+            "twice. Read-only.")]
+        public static AgentInbox AgentPoll(
+            UoaCommandService svc,
+            [Description("Return only messages after this sequence number. Omit (0) on the first call; then pass " +
+                "back the LastSeq you received.")]
+            long afterSeq = 0)
+        {
+            AgentInbox inbox = svc.DrainAgentMessages(afterSeq);
+            svc.Note($"uoa_agent_poll ({inbox.Messages.Count} msg)");
+            return inbox;
+        }
+
+        [McpServerTool(Name = "uoa_events_poll")]
+        [Description("Drain the shard event lines UOAdmin has received (and painted) since the caller's cursor, " +
+            "oldest first -- the feed an agent watches to enforce a standing order. Pass the LastSeq you get back " +
+            "as afterSeq next time. Optionally narrow to one shard and/or a case-insensitive substring. Read-only.")]
+        public static EventFeed EventsPoll(
+            UoaCommandService svc,
+            [Description("Return only events after this sequence number. Omit (0) on the first call; then pass " +
+                "back the LastSeq you received.")]
+            long afterSeq = 0,
+            [Description("Optional: only events from this shard (its server-list name, e.g. Music Conservatory).")]
+            string? shard = null,
+            [Description("Optional: only events whose text contains this (case-insensitive).")]
+            string? contains = null)
+        {
+            EventFeed feed = svc.DrainEvents(afterSeq, shard, contains);
+            svc.Note($"uoa_events_poll ({feed.Events.Count} event)");
+            return feed;
+        }
+    }
+
+    // the agent's voice: speak one line back into the console. Chat, not a command -- it cannot touch a shard,
+    // so it carries no write gate; it is registered only when uoadmin.json mcp.allowChat is true (see McpHost),
+    // the same way uoa_send is registered only behind mcp.allowSend.
+    [McpServerToolType]
+    public sealed class UoaSayTools
+    {
+        [McpServerTool(Name = "uoa_agent_say")]
+        [Description("Print one line into the UOAdmin console as the agent speaking back to the operator " +
+            "(magenta, above the prompt). This is chat, not a command: it cannot touch a shard -- use uoa_send " +
+            "for that. Kept to one line; long text is truncated.")]
+        public static AgentSayResult Say(
+            Interpreter interpreter,
+            [Description("The line to say to the operator.")] string text)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+                return new AgentSayResult(false, UoaErrorCode.BadArgs, "Nothing to say.");
+            interpreter.AgentSay(text);
+            return new AgentSayResult(true, UoaErrorCode.None, null);
         }
     }
 

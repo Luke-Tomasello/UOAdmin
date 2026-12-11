@@ -17,6 +17,16 @@
 
 /* UOAdmin\Mcp\McpHost.cs
  * ChangeLog:
+ *  12/10/2026, Luke (events websocket)
+ *      Mount the loopback WebSocket event stream (Mcp\EventsSocket.cs) when uoadmin.json mcp.events is on:
+ *      UseWebSockets plus terminal middleware for /events before MapMcp, so it short-circuits that one path
+ *      and the rest falls through to the MCP endpoint. Same loopback Kestrel, same port; capped concurrent
+ *      connections. Off by default.
+ *  12/10/2026, Luke (agent chat + event watch)
+ *      Register the two-way agent channel's tools (Mcp\UoaTools.cs). UoaChatTools (uoa_agent_poll /
+ *      uoa_events_poll) is read/safe, registered whenever MCP is on. UoaSayTools (uoa_agent_say) is the
+ *      agent's voice; registered only when mcp.allowChat (default true), the way UoaSendTools is gated by
+ *      mcp.allowSend.
  *  11/26/2026, Adam (MCP visibility)
  *      Route typed MCP login requests through the console command queue.
  *      Register the raw send tool by default when MCP is enabled. Honor mcp.allowSend = false.
@@ -53,6 +63,9 @@ namespace UOAdmin.Mcp
         // don't re-announce "client connected" within this gap: clients that open a fresh session per request
         // would otherwise print it before every call (the tool lines carry the ongoing activity)
         private static readonly TimeSpan ConnectQuiet = TimeSpan.FromSeconds(30);
+
+        // cap on concurrent /events WebSocket connections: loopback, single operator -- a guard, not scaling
+        private const int MaxEventClients = 16;
 
         private McpHost(WebApplication app, int port)
         {
@@ -97,11 +110,29 @@ namespace UOAdmin.Mcp
                         return Task.CompletedTask;
                     };
                 })
-                .WithTools<UoaTools>();
+                .WithTools<UoaTools>()
+                .WithTools<UoaChatTools>();              // the read/safe poll tools (agent inbox + event feed): always on
             if (mcp.AllowSend)
-                server.WithTools<UoaSendTools>();
+                server.WithTools<UoaSendTools>();        // the raw escape hatch
+            if (mcp.AllowChat)
+                server.WithTools<UoaSayTools>();         // the agent's voice back into the console
 
             WebApplication app = builder.Build();
+            // the loopback WebSocket event stream (opt-in): a push wake for the agent's feeds, so it reacts
+            // without polling. Terminal middleware for /events before MapMcp, so it short-circuits that path
+            // and everything else falls through to the MCP endpoint.
+            if (mcp.Events)
+            {
+                app.UseWebSockets();
+                EventsSocket events = new(svc, MaxEventClients);
+                app.Use(async (context, next) =>
+                {
+                    if (context.Request.Path == "/events")
+                        await events.HandleAsync(context);
+                    else
+                        await next(context);
+                });
+            }
             app.MapMcp();
             app.Start();                                                // throws here if the port is taken
             return new McpHost(app, mcp.Port);

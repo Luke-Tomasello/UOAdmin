@@ -56,6 +56,15 @@
  *      for a server that tags "[foo] ...". Built into EventStyles at load (Config\EventStyles.cs); an
  *      unknown tag is shown verbatim. Which categories a server sends is its business (on Angel Island a
  *      per-session subscription, "[AdminEvents Connection Command Exception" in onLogin).
+ *  12/10/2026, Luke (agent chat + event watch)
+ *      Two more mcp options for the two-way agent channel (Mcp\UoaTools.cs). "allowChat" (default true)
+ *      registers uoa_agent_say, the tool that lets the agent speak back into the console; set it false to
+ *      keep a silent, read-only observer (status and the poll tools still work). "agentName" (default
+ *      "agent") is the voice prefix those lines carry ("@agent: ...").
+ *  12/10/2026, Luke (events websocket)
+ *      "events" (default off): opt-in for the loopback WebSocket event stream (Mcp\EventsSocket.cs) on the
+ *      MCP port's /events path. A push wake for the agent's feeds so it reacts without polling. Loopback +
+ *      Origin validation gate it; read-only out.
  */
 
 using System.Text.Json;
@@ -152,6 +161,9 @@ namespace UOAdmin.Config
         public bool Enabled { get; set; }
         public int Port { get; set; } = 8760;
         public bool AllowSend { get; set; } = true;
+        public bool AllowChat { get; set; } = true;
+        public string AgentName { get; set; } = "agent";
+        public bool Events { get; set; }
     }
 
     public sealed class AdminConfig
