@@ -35,6 +35,10 @@
  *  12/08/2026, Luke (generic / public release)
  *      Hand uoadmin.json's "cliloc" path to Cliloc before the console starts, so the client's Cliloc.enu
  *      is found by configuration and not only the Angel Island launcher's registry key.
+ *  12/10/2026, Luke (demo mode)
+ *      -DemoMode: a display-only switch (handed to the Interpreter) that scrubs account/character names from
+ *      status for a live demo. Switches (leading '-') are skipped when picking the optional config-path
+ *      argument, so "-DemoMode" and "path -DemoMode" both work. Set from the local launch profile, never shipped.
  */
 
 using UOAdmin.Config;
@@ -52,10 +56,27 @@ namespace UOAdmin
             if (BridgeClient.IsClientCommand(args))
                 return BridgeClient.Run(args);
 
+            // -DemoMode: a display-only switch (scrubs account names from status). Switches start with '-';
+            // the first non-switch argument, if any, is the config path.
+            bool demoMode = false;
+            string? configPath = null;
+            foreach (string arg in args)
+            {
+                if (arg.StartsWith('-'))
+                {
+                    if (arg.Equals("-DemoMode", StringComparison.OrdinalIgnoreCase))
+                        demoMode = true;
+                }
+                else if (configPath == null)
+                {
+                    configPath = arg;
+                }
+            }
+
             AdminConfig config;
             try
             {
-                config = AdminConfig.Load(args.Length > 0 ? args[0] : null);
+                config = AdminConfig.Load(configPath);
             }
             catch (ConfigException ex)
             {
@@ -70,7 +91,7 @@ namespace UOAdmin
 
             // one command core, shared by the console and the optional in-process MCP server
             UoaCommandService svc = new(config);
-            Interpreter interpreter = new(svc, config, new CredentialStore());
+            Interpreter interpreter = new(svc, config, new CredentialStore(), demoMode);
             McpHost? mcp = McpHost.StartIfEnabled(config, svc, interpreter);
             if (mcp != null)
                 Console.WriteLine($"MCP server: http://127.0.0.1:{mcp.Port} (localhost only).");

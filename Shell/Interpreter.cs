@@ -175,6 +175,18 @@
  *      feed (EnqueueEvent) so uoa_events_poll can watch it; muted lines are not fed. AgentSay paints the
  *      agent's reply (uoa_agent_say) as one magenta line above the prompt, the way the bridge's agent lines
  *      read -- chat only, never a command.
+ *  12/10/2026, Luke (demo mode)
+ *      -DemoMode (a launch switch, set in Program): status replaces only the account name with **** in the
+ *      Logins list ("**** / Character") and the in-game line, so a live demo doesn't put real account names on
+ *      screen. The character name is left as a clue that the account is there and shown outside demo mode.
+ *      It also quiets login noise: the connecting/onLogin progress ("entering as ..." -- which leaks the account
+ *      and relay IP -- and "on login: ...") is dropped, keeping only "in game as <character>." and errors; and
+ *      status omits the per-shard "last:" line. Display-only, like mute; nothing about credentials or login
+ *      behavior changes. The switch is not shipped (it lives in the local launch profile, not the release), so
+ *      end users still see their own full output.
+ *      "mute demo ..." manages a second, demo-only mute list (mute.demo.json), applied in OnSystemMessage only
+ *      under -DemoMode: for shard-sent text an audience shouldn't see, e.g. the login MOTD's "N users online"
+ *      count when a remote shard is quiet. Server text stays owner-supplied (no hardcoded strings).
  */
 
 using System.Net;
@@ -193,6 +205,7 @@ namespace UOAdmin.Shell
     {
         private readonly AdminConfig m_Config;
         private readonly CredentialStore m_Credentials;
+        private readonly bool m_Demo;   // -DemoMode: scrub account/character names from status (display only)
         private readonly UoaCommandService m_Svc;
         private bool m_Running = true;
 
@@ -206,11 +219,12 @@ namespace UOAdmin.Shell
 
         // the service is created once (in Program) and shared: the console and, later, the in-process MCP server
         // act on the same sessions and focus
-        public Interpreter(UoaCommandService svc, AdminConfig config, CredentialStore credentials)
+        public Interpreter(UoaCommandService svc, AdminConfig config, CredentialStore credentials, bool demoMode = false)
         {
             m_Config = config;
             m_Credentials = credentials;
             m_Svc = svc;
+            m_Demo = demoMode;
             m_Svc.Activity += OnServiceActivity;     // show what the MCP front door does, as the bridge shows agent lines
 
             m_Commands = new(StringComparer.OrdinalIgnoreCase)
@@ -222,7 +236,7 @@ namespace UOAdmin.Shell
                 ["ping"] = (Ping, "ping [wait]", "is each shard in focus ready for a login? wait: until all answer (up to 5 minutes)"),
                 ["status"] = (_ => Status(), "status", "profile, logins, cached passwords, shards"),
                 ["forget"] = (Forget, "forget [account]", "delete cached passwords (all of this profile's, or one account's)"),
-                ["mute"] = (Mute, "mute [\"text\"|list|remove <n>]", "hide shard messages that match (* = anything); kept between runs"),
+                ["mute"] = (Mute, "mute [demo] [\"text\"|list|remove <n>]", "hide shard messages that match (* = anything); kept between runs (demo: only under -DemoMode)"),
                 ["bell"] = (Bell, "bell [on|off]", "a sound when a shard disconnects (low) or an alerting event arrives (high)"),
                 ["agent"] = (Agent, "agent [off|read|write]", "control agent access to the bridge (alias: claude)"),
                 ["cls"] = (_ => ClearScreen(), "cls", "clear the screen"),
@@ -492,7 +506,7 @@ namespace UOAdmin.Shell
                     LoginEntry entry = list[i];
                     string cached = entry.IsPlaceholder ? "fill in uoadmin.json"
                         : m_Credentials.Has(m_Svc.Profile.Name, entry.Account) ? "password cached" : "password not cached";
-                    Console.WriteLine($"  {i + 1}. {entry}  ({cached})");
+                    Console.WriteLine($"  {i + 1}. {(m_Demo ? $"**** / {entry.Character}" : entry.ToString())}  ({cached})");
                 }
             }
 
@@ -508,13 +522,13 @@ namespace UOAdmin.Shell
             {
                 string line = session.State switch
                 {
-                    SessionState.InGame => $"in game as {session.CharacterName} ({session.Account}{(session.Explicit ? ", login as" : "")}) since {session.Since:HH:mm:ss}",
+                    SessionState.InGame => $"in game as {session.CharacterName} ({(m_Demo ? "****" : session.Account)}{(session.Explicit ? ", login as" : "")}) since {session.Since:HH:mm:ss}",
                     SessionState.Failed => $"failed: {session.Reason}",
                     SessionState.Down => session.Reason != null ? $"down: {session.Reason}" : "logged out",
                     _ => session.State.ToString(),
                 };
                 Show($"  {session.Shard.PadRight(width)}  {line}", session.State switch { SessionState.InGame => Good, SessionState.Failed => Bad, _ => null });
-                if (session.State == SessionState.InGame && session.LastMessage != null)
+                if (session.State == SessionState.InGame && session.LastMessage != null && !m_Demo)
                     Console.WriteLine($"  {"".PadRight(width)}  last: {session.LastMessage}");
             }
         }
@@ -634,6 +648,11 @@ namespace UOAdmin.Shell
 
         private void WriteLoginOutput(string text, LoginOutput kind)
         {
+            // -DemoMode: the connecting/onLogin progress ("entering as ...", "on login: ...") is noise for a
+            // live demo, and the "entering as" line leaks the account and relay IP. Keep only the clean result
+            // ("in game as <character>.", Success) and any errors.
+            if (m_Demo && (kind == LoginOutput.Line || kind == LoginOutput.Information))
+                return;
             if (kind == LoginOutput.Line)
                 Console.WriteLine(text);
             else
@@ -1087,7 +1106,7 @@ namespace UOAdmin.Shell
                 Show($"{Tag(session)}{body}", style.Color ?? Focused(session));
                 return;
             }
-            if (m_Mute.Matches(text))
+            if (m_Mute.Matches(text) || (m_Demo && m_DemoMute.Matches(text)))
             {
                 Interlocked.Increment(ref m_MutedCount);   // still the shard's "last:" in status
                 return;
@@ -1118,25 +1137,41 @@ namespace UOAdmin.Shell
 
         // server text not to print (world save spam); only server text, never UOAdmin's own red lines
         private readonly MuteList m_Mute = new();
+        // the same, but only applied under -DemoMode: e.g. the login MOTD's "N users online" count, which
+        // looks bad to an audience when a remote shard is quiet. Kept in its own mute.demo.json.
+        private readonly MuteList m_DemoMute = new(Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "UOAdmin", "mute.demo.json"));
         private int m_MutedCount;
 
-        // mute "text" | mute [list] | mute remove <n>
+        // mute [demo] "text" | mute [demo] [list] | mute [demo] remove <n>
+        //  "mute demo ..." manages the demo-only list (applied under -DemoMode); "mute ..." the always-on list.
         private void Mute(string args)
         {
+            MuteList list = m_Mute;
+            bool demo = false;
+            if (args.Equals("demo", StringComparison.OrdinalIgnoreCase) || args.StartsWith("demo ", StringComparison.OrdinalIgnoreCase))
+            {
+                list = m_DemoMute;
+                demo = true;
+                args = (args.Length > 4 ? args[5..] : "").Trim();
+            }
+            string prefix = demo ? "mute demo" : "mute";
+
             if (args.Length == 0 || args.Equals("list", StringComparison.OrdinalIgnoreCase))
             {
-                if (m_Mute.Patterns.Count == 0)
-                    Console.WriteLine("Nothing muted. mute \"text\" hides shard messages that match (* = anything).");
-                for (int i = 0; i < m_Mute.Patterns.Count; ++i)
-                    Console.WriteLine($"{i + 1}. \"{m_Mute.Patterns[i]}\"");
+                if (list.Patterns.Count == 0)
+                    Console.WriteLine($"Nothing {(demo ? "demo-" : "")}muted. {prefix} \"text\" hides shard messages that match (* = anything)"
+                        + (demo ? ", but only under -DemoMode." : "."));
+                for (int i = 0; i < list.Patterns.Count; ++i)
+                    Console.WriteLine($"{i + 1}. \"{list.Patterns[i]}\"");
                 return;
             }
 
             if (args.Equals("remove", StringComparison.OrdinalIgnoreCase) || args.StartsWith("remove ", StringComparison.OrdinalIgnoreCase))
             {
                 string number = args[6..].Trim();
-                string? removed = int.TryParse(number, out int n) ? m_Mute.RemoveAt(n) : null;
-                Console.WriteLine(removed != null ? $"Unmuted \"{removed}\"." : $"No mute number '{number}'; mute lists them.");
+                string? removed = int.TryParse(number, out int n) ? list.RemoveAt(n) : null;
+                Console.WriteLine(removed != null ? $"Unmuted \"{removed}\"." : $"No mute number '{number}'; {prefix} lists them.");
                 return;
             }
 
@@ -1148,7 +1183,7 @@ namespace UOAdmin.Shell
                 Console.WriteLine("That would mute everything.");
                 return;
             }
-            Console.WriteLine(m_Mute.Add(pattern) ? $"Muted \"{pattern}\"." : $"\"{pattern}\" is already muted.");
+            Console.WriteLine(list.Add(pattern) ? $"{(demo ? "Demo-muted" : "Muted")} \"{pattern}\"." : $"\"{pattern}\" is already {(demo ? "demo-" : "")}muted.");
         }
 
         private void OnDropped(ShardSession session, string reason)
